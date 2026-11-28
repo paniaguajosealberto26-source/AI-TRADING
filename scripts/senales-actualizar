@@ -1,0 +1,10 @@
+#!/bin/bash
+# Actualiza Señales: baja lo último de GitHub, recompila y reinicia.
+set -euo pipefail
+cd /opt/senales
+git pull --ff-only
+install -m 755 scripts/senales-actualizar /usr/local/bin/senales-actualizar 2>/dev/null || true
+docker compose build
+docker compose up -d
+docker image prune -f >/dev/null 2>&1 || true
+echo "SEÑALES ACTUALIZADO $(git log -1 --format='%h %s')"

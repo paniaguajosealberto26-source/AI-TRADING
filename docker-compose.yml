@@ -1,0 +1,21 @@
+# Señales: corre junto a Vocero en el mismo VPS. El Caddy de Vocero le pone
+# HTTPS al subdominio y le pasa el tráfico por la red de Docker de Vocero.
+services:
+  senales:
+    build: .
+    image: senales:local
+    container_name: senales
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - senales_data:/data
+    networks:
+      - vocero
+
+volumes:
+  senales_data:
+
+networks:
+  vocero:
+    external: true
+    name: ${VOCERO_NETWORK:-vocero_default}

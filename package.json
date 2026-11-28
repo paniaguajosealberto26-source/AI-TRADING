@@ -1,0 +1,12 @@
+{
+  "name": "senales",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Catalogador de señales binarias (listas PAR,CALL/PUT,HH:MM,EXP) con verificación de resultados reales.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  }
+}
