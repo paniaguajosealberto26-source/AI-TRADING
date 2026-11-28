@@ -28,7 +28,7 @@ la pestaña «Resultados reales» dice si de verdad funciona. Con un pago de
 3. En la terminal del VPS:
 
 ```bash
-git clone https://github.com/USUARIO/REPO.git /opt/senales
+git clone https://github.com/paniaguajosealberto26-source/AI-TRADING.git /opt/senales
 bash /opt/senales/scripts/instalar.sh
 ```
 
