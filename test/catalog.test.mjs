@@ -63,14 +63,13 @@ test("Twelve Data: consulta y respuesta", () => {
   assert.equal(u.searchParams.get("interval"), "1min");
   assert.equal(u.searchParams.get("timezone"), "UTC");
   assert.equal(u.searchParams.get("end_date"), "2026-11-21 00:00:00");
-  assert.equal(u.searchParams.get("apikey"), null, "la llave nunca va en la URL");
   const c = parseSeries({ status: "ok", values: [{ datetime: "2026-11-20 09:19:00", open: "1.05000", high: "1.05020", low: "1.04990", close: "1.05010" }] });
   assert.deepEqual(c[0], { t: at("2026-11-20", 9, 19), o: 1.05, h: 1.0502, l: 1.0499, c: 1.0501 });
   assert.deepEqual(parseSeries({ status: "error", code: 400, message: "No data is available on the specified dates." }), []);
   assert.throws(() => parseSeries({ status: "error", code: 401, message: "Invalid API key" }), /Invalid API key/);
 });
 
-test("la llave va en la cabecera y sin llave avisa", async () => {
+test("la llave va como parámetro apikey (y en la cabecera); sin llave avisa", async () => {
   let seen;
   const f = makeFetcher("llave-x", async (url, init) => {
     seen = { url, auth: init.headers.authorization };
@@ -78,6 +77,6 @@ test("la llave va en la cabecera y sin llave avisa", async () => {
   });
   await f("EURUSD", "2026-11-18", "2026-11-18");
   assert.equal(seen.auth, "apikey llave-x");
-  assert.ok(!seen.url.includes("llave-x"));
+  assert.equal(new URL(seen.url).searchParams.get("apikey"), "llave-x");
   await assert.rejects(() => makeFetcher("")("EURUSD", "2026-11-18", "2026-11-18"), /Falta la llave/);
 });

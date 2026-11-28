@@ -38,6 +38,7 @@ if [ ! -f .env ]; then
     echo "No coinciden o es muy corta. Otra vez."
   done
   read -r -s -p "Pega tu llave de Twelve Data (no se mostrará): " KEY; echo
+  KEY=$(printf '%s' "$KEY" | tr -d '[:space:]')
   umask 077
   {
     echo "SENALES_PASSWORD=$P1"

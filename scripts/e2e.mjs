@@ -18,7 +18,8 @@ let badAuth = 0;
 const mock = createServer((req, res) => {
   requests++;
   const u = new URL(req.url, "http://x");
-  if (req.headers.authorization !== "apikey llave-de-prueba") {
+  // Como Twelve Data: la llave en el parámetro «apikey».
+  if (u.searchParams.get("apikey") !== "llave-de-prueba") {
     badAuth++;
     res.writeHead(401, { "content-type": "application/json" });
     return res.end(JSON.stringify({ status: "error", code: 401, message: "Invalid API key" }));
@@ -131,7 +132,7 @@ try {
   await p.click("#genBtn");
   await p.waitForTimeout(1500);
   ok("los días ya descargados salen de la caché", requests - before <= 1, `${requests - before} descargas nuevas`);
-  ok("la llave siempre va en la cabecera", badAuth === 0, badAuth);
+  ok("la llave siempre va en la consulta", badAuth === 0, badAuth);
 
   // Celular.
   const m = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });

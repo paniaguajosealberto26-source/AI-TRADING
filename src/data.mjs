@@ -1,7 +1,8 @@
 /**
  * Velas de 1 minuto de Twelve Data (API oficial; plan gratis: 8 consultas por
- * minuto y 800 al día). La llave va en el .env (TWELVEDATA_API_KEY) y se
- * manda en la cabecera Authorization, nunca en la URL.
+ * minuto y 800 al día). La llave va en el .env (TWELVEDATA_API_KEY) y viaja
+ * por HTTPS como parámetro «apikey» (como lo pide Twelve Data) y en la
+ * cabecera; la app nunca escribe la URL en sus registros.
  *
  * Una consulta trae hasta 5000 velas: se piden tramos de 3 días UTC y cada
  * día se guarda en SQLite; los días que ya terminaron no se vuelven a pedir.
@@ -21,7 +22,7 @@ export function shiftDay(day, n) {
   return d.toISOString().slice(0, 10);
 }
 
-/** PURA: URL de la consulta (sin la llave). */
+/** PURA: URL de la consulta (la llave se agrega al pedir). */
 export function rangeUrl(pair, fromDay, toDay) {
   const q = new URLSearchParams({
     symbol: SYMBOL[pair] ?? pair,
@@ -56,7 +57,8 @@ export function makeFetcher(apiKey, fetchImpl = fetch) {
       const wait = last + MIN_GAP_MS - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       last = Date.now();
-      const res = await fetchImpl(rangeUrl(pair, fromDay, toDay), {
+      const url = `${rangeUrl(pair, fromDay, toDay)}&apikey=${encodeURIComponent(apiKey)}`;
+      const res = await fetchImpl(url, {
         headers: { authorization: `apikey ${apiKey}` },
         signal: AbortSignal.timeout(30000),
       }).catch((e) => {
