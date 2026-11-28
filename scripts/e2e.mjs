@@ -1,7 +1,7 @@
-// Prueba de punta a punta: Dukascopy de mentira + la app real + navegador.
+// Prueba de punta a punta: Twelve Data de mentira + la app real + navegador.
 // Uso: node scripts/e2e.mjs  (con Playwright instalado aparte)
 import { createServer } from "node:http";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,43 +12,44 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 let fails = 0;
 const ok = (n, c, extra = "") => { if (!c) fails++; console.log(`${c ? "✓" : "✗"} ${n}${c ? "" : " " + extra}`); };
 
-// --- Dukascopy de mentira: 05:19 RD (09:19 UTC) siempre verde, 05:38 (09:38) siempre roja.
+// --- Twelve Data de mentira: 05:19 RD (09:19 UTC) siempre verde, 05:38 (09:38) siempre roja.
 let requests = 0;
-const duka = createServer((req, res) => {
+let badAuth = 0;
+const mock = createServer((req, res) => {
   requests++;
-  const m = /\/EURUSD\/(\d{4})\/(\d{2})\/(\d{2})\/BID_candles_min_1\.bi5$/.exec(req.url);
-  if (!m) { res.writeHead(404); return res.end(); }
-  const day = new Date(Date.UTC(+m[1], +m[2], +m[3]));
-  const wd = day.getUTCDay();
-  if (wd === 6) { res.writeHead(200); return res.end(); } // sábado: archivo vacío
-  const raw = Buffer.alloc(1440 * 24);
-  let price = 105000;
-  for (let i = 0; i < 1440; i++) {
-    // Pseudoaleatorio fijo por día y minuto.
-    const seed = (+m[3] * 131 + i * 7919) % 97;
-    let move = seed < 48 ? 3 : seed < 96 ? -3 : 0;
-    if (i === 9 * 60 + 19) move = 5;
-    if (i === 9 * 60 + 38) move = -5;
+  const u = new URL(req.url, "http://x");
+  if (req.headers.authorization !== "apikey llave-de-prueba") {
+    badAuth++;
+    res.writeHead(401, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ status: "error", code: 401, message: "Invalid API key" }));
+  }
+  if (u.pathname !== "/time_series" || u.searchParams.get("symbol") !== "EUR/USD") { res.writeHead(404); return res.end(); }
+  const from = Date.parse(`${u.searchParams.get("start_date").replace(" ", "T")}Z`);
+  const to = Date.parse(`${u.searchParams.get("end_date").replace(" ", "T")}Z`);
+  const values = [];
+  let price = 1.05;
+  for (let t = from; t < to && t < Date.now(); t += 60000) {
+    const d = new Date(t);
+    if (d.getUTCDay() === 6) continue; // sábado sin mercado
+    const i = d.getUTCHours() * 60 + d.getUTCMinutes();
+    const seed = (d.getUTCDate() * 131 + i * 7919) % 97;
+    let move = seed < 48 ? 0.00003 : seed < 96 ? -0.00003 : 0;
+    if (i === 9 * 60 + 19) move = 0.00005;
+    if (i === 9 * 60 + 38) move = -0.00005;
     const o = price, c = price + move;
-    raw.writeUInt32BE(i * 60, i * 24);
-    raw.writeUInt32BE(o, i * 24 + 4);
-    raw.writeUInt32BE(c, i * 24 + 8);
-    raw.writeUInt32BE(Math.min(o, c) - 1, i * 24 + 12);
-    raw.writeUInt32BE(Math.max(o, c) + 1, i * 24 + 16);
-    raw.writeFloatBE(10, i * 24 + 20);
+    values.push({ datetime: d.toISOString().slice(0, 19).replace("T", " "), open: o.toFixed(5), high: (Math.max(o, c) + 0.00001).toFixed(5), low: (Math.min(o, c) - 0.00001).toFixed(5), close: c.toFixed(5) });
     price = c;
   }
-  const lz = spawnSync("xz", ["--compress", "--stdout", "--format=lzma"], { input: raw }).stdout;
-  res.writeHead(200, { "content-type": "application/octet-stream" });
-  res.end(lz);
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify(values.length ? { meta: { symbol: "EUR/USD" }, values, status: "ok" } : { status: "error", code: 400, message: "No data is available on the specified dates." }));
 }).listen(0);
-await new Promise((r) => duka.once("listening", r));
-const DUKA = `http://127.0.0.1:${duka.address().port}`;
+await new Promise((r) => mock.once("listening", r));
+const MOCK_URL = `http://127.0.0.1:${mock.address().port}`;
 
 // --- La app.
 const PORT = 3199;
 const app = spawn("node", ["src/server.mjs"], {
-  env: { ...process.env, PORT: String(PORT), SENALES_PASSWORD: "clave-prueba-123", SESSION_SECRET: "secreto-de-prueba-1234567890", DUKASCOPY_BASE: DUKA, COOKIE_SECURE: "0", DB_PATH: join(mkdtempSync(join(tmpdir(), "senales-")), "t.db") },
+  env: { ...process.env, PORT: String(PORT), SENALES_PASSWORD: "clave-prueba-123", SESSION_SECRET: "secreto-de-prueba-1234567890", TWELVEDATA_BASE: MOCK_URL, TWELVEDATA_API_KEY: "llave-de-prueba", TWELVEDATA_GAP_MS: "50", COOKIE_SECURE: "0", DB_PATH: join(mkdtempSync(join(tmpdir(), "senales-")), "t.db") },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -129,7 +130,8 @@ try {
   const before = requests;
   await p.click("#genBtn");
   await p.waitForTimeout(1500);
-  ok("los días ya descargados salen de la caché", requests - before <= 2, `${requests - before} descargas nuevas`);
+  ok("los días ya descargados salen de la caché", requests - before <= 1, `${requests - before} descargas nuevas`);
+  ok("la llave siempre va en la cabecera", badAuth === 0, badAuth);
 
   // Celular.
   const m = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
@@ -152,7 +154,7 @@ try {
   await b.close();
 } finally {
   app.kill();
-  duka.close();
+  mock.close();
 }
 if (fails) console.log(log);
 console.log(fails ? `\n${fails} FALLAS` : "\nTODO VERDE");

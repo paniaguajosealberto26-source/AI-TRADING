@@ -33,7 +33,7 @@ export function makeService(db, store, { tz }) {
     const candles = await store.range(pair, history);
     const buckets = bucketize(candles, expiry, tz);
     const withData = history.filter((d) => (buckets.get(d)?.size ?? 0) > 0);
-    if (withData.length < 3) throw new Error("No hay suficientes días con velas para catalogar (revisa la conexión con Dukascopy).");
+    if (withData.length < 3) throw new Error("No hay suficientes días con velas para catalogar (revisa la llave de Twelve Data).");
     const signals = catalog(buckets, withData, { expiry, minPercent, fromMinute: fromMin, toMinute: toMin });
 
     const id = randomBytes(8).toString("hex");

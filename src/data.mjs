@@ -1,65 +1,19 @@
-import { spawnSync } from "node:child_process";
-
 /**
- * Velas de 1 minuto de Dukascopy (gratis, sin llave): un archivo por día UTC,
- * comprimido con LZMA, con registros de 24 bytes:
- *   segundos desde las 00:00 UTC, apertura, cierre, mínimo, máximo (enteros
- *   big-endian = precio × escala) y volumen (float32).
- * El mes de la URL empieza en 0 (noviembre = 10).
+ * Velas de 1 minuto de Twelve Data (API oficial; plan gratis: 8 consultas por
+ * minuto y 800 al día). La llave va en el .env (TWELVEDATA_API_KEY) y se
+ * manda en la cabecera Authorization, nunca en la URL.
+ *
+ * Una consulta trae hasta 5000 velas: se piden tramos de 3 días UTC y cada
+ * día se guarda en SQLite; los días que ya terminaron no se vuelven a pedir.
  */
 
-const BASE = process.env.DUKASCOPY_BASE ?? "https://datafeed.dukascopy.com/datafeed";
-const SCALE = { EURUSD: 1e5, GBPUSD: 1e5, USDJPY: 1e3, EURJPY: 1e3 };
+const BASE = process.env.TWELVEDATA_BASE ?? "https://api.twelvedata.com";
+const SYMBOL = { EURUSD: "EUR/USD", GBPUSD: "GBP/USD", USDJPY: "USD/JPY", EURJPY: "EUR/JPY" };
+const CHUNK_DAYS = 3;
+/** Plan gratis: 8 consultas por minuto → una cada 8 s como mínimo. */
+const MIN_GAP_MS = Number(process.env.TWELVEDATA_GAP_MS ?? 8000);
 
-/** PURA: URL del archivo de velas M1 de un día UTC. */
-export function dayUrl(pair, dayUtc) {
-  const [y, m, d] = dayUtc.split("-").map(Number);
-  return `${BASE}/${pair}/${y}/${String(m - 1).padStart(2, "0")}/${String(d).padStart(2, "0")}/BID_candles_min_1.bi5`;
-}
-
-/** PURA: registros binarios → velas { t, o, h, l, c }. */
-export function parseCandles(buf, pair, dayUtc) {
-  const scale = SCALE[pair] ?? 1e5;
-  const start = Date.parse(`${dayUtc}T00:00:00Z`);
-  const out = [];
-  for (let i = 0; i + 24 <= buf.length; i += 24) {
-    const sec = buf.readUInt32BE(i);
-    const o = buf.readUInt32BE(i + 4) / scale;
-    const c = buf.readUInt32BE(i + 8) / scale;
-    const l = buf.readUInt32BE(i + 12) / scale;
-    const h = buf.readUInt32BE(i + 16) / scale;
-    const v = buf.readFloatBE(i + 20);
-    // Minutos sin operaciones (mercado cerrado) vienen planos y sin volumen.
-    if (v <= 0 && o === c && h === l) continue;
-    out.push({ t: start + sec * 1000, o, h, l, c });
-  }
-  return out;
-}
-
-/** LZMA → binario, con el `xz` del sistema (sin dependencias de npm). */
-export function unlzma(buf) {
-  if (!buf.length) return Buffer.alloc(0);
-  const r = spawnSync("xz", ["--decompress", "--stdout", "--format=lzma"], { input: buf, maxBuffer: 16 * 1024 * 1024 });
-  if (r.status !== 0) throw new Error(`No se pudo descomprimir: ${r.stderr?.toString().trim() || r.status}`);
-  return r.stdout;
-}
-
-/**
- * Descarga las velas de un día UTC. Devuelve { candles, final }: `final` dice
- * si el día ya terminó y no va a cambiar (se puede guardar para siempre).
- */
-export async function fetchDay(pair, dayUtc, fetchImpl = fetch) {
-  const today = new Date().toISOString().slice(0, 10);
-  if (dayUtc >= today) return { candles: [], final: false };
-  const res = await fetchImpl(dayUrl(pair, dayUtc), { signal: AbortSignal.timeout(20000) });
-  const yesterday = shiftDay(today, -1);
-  if (res.status === 404) return { candles: [], final: dayUtc < shiftDay(today, -2) };
-  if (!res.ok) throw new Error(`Dukascopy respondió ${res.status}`);
-  const raw = Buffer.from(await res.arrayBuffer());
-  const candles = parseCandles(unlzma(raw), pair, dayUtc);
-  // Ayer puede publicarse tarde: es final con datos y pasadas las 06:00 UTC.
-  return { candles, final: dayUtc < yesterday || (candles.length > 0 && new Date().getUTCHours() >= 6) };
-}
+export class DataError extends Error {}
 
 export function shiftDay(day, n) {
   const d = new Date(`${day}T12:00:00Z`);
@@ -67,35 +21,97 @@ export function shiftDay(day, n) {
   return d.toISOString().slice(0, 10);
 }
 
-/** Caché de días en SQLite: lo final no se vuelve a descargar. */
-export function makeCandleStore(db, fetcher = fetchDay) {
+/** PURA: URL de la consulta (sin la llave). */
+export function rangeUrl(pair, fromDay, toDay) {
+  const q = new URLSearchParams({
+    symbol: SYMBOL[pair] ?? pair,
+    interval: "1min",
+    start_date: `${fromDay} 00:00:00`,
+    end_date: `${shiftDay(toDay, 1)} 00:00:00`,
+    timezone: "UTC",
+    order: "ASC",
+    outputsize: "5000",
+  });
+  return `${BASE}/time_series?${q}`;
+}
+
+/** PURA: respuesta de Twelve Data → velas { t, o, h, l, c } (t en ms UTC). */
+export function parseSeries(json) {
+  if (json?.status === "error") {
+    // 400 «No data is available» = fin de semana o feriado: no es un error.
+    if (/no data/i.test(json.message ?? "")) return [];
+    throw new DataError(json.code === 429 ? "Twelve Data: se alcanzó el límite de consultas; espera un minuto." : `Twelve Data: ${json.message ?? "error"}`);
+  }
+  return (json?.values ?? [])
+    .map((v) => ({ t: Date.parse(`${v.datetime.replace(" ", "T")}Z`), o: Number(v.open), h: Number(v.high), l: Number(v.low), c: Number(v.close) }))
+    .filter((k) => Number.isFinite(k.t) && Number.isFinite(k.o) && Number.isFinite(k.c));
+}
+
+/** Descarga un tramo de días UTC (con espera entre consultas y un reintento si pide esperar). */
+export function makeFetcher(apiKey, fetchImpl = fetch) {
+  let last = 0;
+  return async function fetchRange(pair, fromDay, toDay) {
+    if (!apiKey) throw new DataError("Falta la llave de Twelve Data (TWELVEDATA_API_KEY en el .env).");
+    for (let attempt = 0; ; attempt++) {
+      const wait = last + MIN_GAP_MS - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      last = Date.now();
+      const res = await fetchImpl(rangeUrl(pair, fromDay, toDay), {
+        headers: { authorization: `apikey ${apiKey}` },
+        signal: AbortSignal.timeout(30000),
+      }).catch((e) => {
+        throw new DataError(`No se pudo contactar a Twelve Data (${e.message})`);
+      });
+      const json = await res.json().catch(() => null);
+      const limited = res.status === 429 || json?.code === 429;
+      if (limited && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 61_000));
+        continue;
+      }
+      if (!json) throw new DataError(`Twelve Data respondió ${res.status}`);
+      return parseSeries(json);
+    }
+  };
+}
+
+/** Caché de días en SQLite: lo que ya terminó no se vuelve a descargar. */
+export function makeCandleStore(db, fetchRange) {
   db.exec(`CREATE TABLE IF NOT EXISTS candles_day (
     pair TEXT NOT NULL, day TEXT NOT NULL, data TEXT NOT NULL, final INTEGER NOT NULL, fetched_at INTEGER NOT NULL,
     PRIMARY KEY (pair, day))`);
   const get = db.prepare("SELECT data, final, fetched_at FROM candles_day WHERE pair = ? AND day = ?");
   const put = db.prepare("INSERT OR REPLACE INTO candles_day (pair, day, data, final, fetched_at) VALUES (?, ?, ?, ?, ?)");
 
-  async function day(pair, dayUtc) {
-    const hit = get.get(pair, dayUtc);
-    // No final: se reintenta cada 20 min como mucho.
-    if (hit && (hit.final || Date.now() - hit.fetched_at < 20 * 60_000)) return JSON.parse(hit.data);
-    const { candles, final } = await fetcher(pair, dayUtc);
-    put.run(pair, dayUtc, JSON.stringify(candles), final ? 1 : 0, Date.now());
-    return candles;
-  }
+  const fresh = (hit) => hit && (hit.final || Date.now() - hit.fetched_at < 15 * 60_000);
 
   /** Velas de varios días locales (cada día local toca dos días UTC). */
   async function range(pair, localDays) {
+    const today = new Date().toISOString().slice(0, 10);
     const utc = new Set();
-    for (const d of localDays) {
-      utc.add(shiftDay(d, -1));
-      utc.add(d);
-      utc.add(shiftDay(d, 1));
+    for (const d of localDays) for (const x of [shiftDay(d, -1), d, shiftDay(d, 1)]) if (x <= today) utc.add(x);
+    const days = [...utc].sort();
+
+    // Los que faltan, en tramos de días seguidos.
+    const missing = days.filter((d) => !fresh(get.get(pair, d)));
+    const chunks = [];
+    for (const d of missing) {
+      const c = chunks.at(-1);
+      if (c && c.length < CHUNK_DAYS && shiftDay(c.at(-1), 1) === d) c.push(d);
+      else chunks.push([d]);
+    }
+    for (const c of chunks) {
+      const candles = await fetchRange(pair, c[0], c.at(-1));
+      for (const d of c) {
+        const mine = candles.filter((k) => new Date(k.t).toISOString().slice(0, 10) === d);
+        // Un día ya pasado es final si trajo velas o si ya pasaron 2 días (fin de semana).
+        const final = d < today && (mine.length > 0 || d < shiftDay(today, -2));
+        put.run(pair, d, JSON.stringify(mine), final ? 1 : 0, Date.now());
+      }
     }
     const all = [];
-    for (const d of [...utc].sort()) all.push(...(await day(pair, d)));
+    for (const d of days) all.push(...JSON.parse(get.get(pair, d)?.data ?? "[]"));
     return all;
   }
 
-  return { day, range };
+  return { range };
 }

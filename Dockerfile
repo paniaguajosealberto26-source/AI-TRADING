@@ -1,6 +1,4 @@
 FROM node:24-alpine
-# xz: descomprime los archivos de velas de Dukascopy (LZMA).
-RUN apk add --no-cache xz
 WORKDIR /app
 COPY package.json ./
 COPY src ./src

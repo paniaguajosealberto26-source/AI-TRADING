@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { makeCandleStore } from "./data.mjs";
+import { makeCandleStore, makeFetcher } from "./data.mjs";
 import { EXPIRIES, PAIRS, makeService } from "./service.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -15,6 +15,7 @@ const PASSWORD = process.env.SENALES_PASSWORD ?? "";
 const SECRET = process.env.SESSION_SECRET ?? "";
 const DB_PATH = process.env.DB_PATH ?? join(ROOT, "data", "senales.db");
 
+if (!process.env.TWELVEDATA_API_KEY) console.warn("Aviso: falta TWELVEDATA_API_KEY: no se podrán descargar velas.");
 if (PASSWORD.length < 8 || SECRET.length < 16) {
   console.error("Falta SENALES_PASSWORD (8+ caracteres) o SESSION_SECRET (16+) en el .env");
   process.exit(1);
@@ -23,7 +24,7 @@ if (PASSWORD.length < 8 || SECRET.length < 16) {
 mkdirSync(dirname(DB_PATH), { recursive: true });
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL");
-const store = makeCandleStore(db);
+const store = makeCandleStore(db, makeFetcher(process.env.TWELVEDATA_API_KEY ?? ""));
 const svc = makeService(db, store, { tz: TZ });
 
 // --- Sesión: cookie firmada (un solo usuario, la contraseña del .env) ---------

@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { bucketize, catalog, formatLine, localParts, previousDays, summarize, toMinute, verifySignal } from "../src/catalog.mjs";
-import { dayUrl, parseCandles, unlzma } from "../src/data.mjs";
+import { makeFetcher, parseSeries, rangeUrl } from "../src/data.mjs";
 
 const TZ = "America/Santo_Domingo";
 // 05:19 en RD = 09:19 UTC.
@@ -58,20 +57,27 @@ test("verificación: win, loss, empate y G1", () => {
   assert.equal(s.verificadas, 4);
 });
 
-test("formato de Dukascopy: URL (mes desde 0) y registros de 24 bytes", () => {
-  assert.match(dayUrl("EURUSD", "2026-11-20"), /\/EURUSD\/2026\/10\/20\/BID_candles_min_1\.bi5$/);
-  const raw = Buffer.alloc(48);
-  // 09:19 → 33540 s; apertura 1.05000, cierre 1.05010, mín 1.04990, máx 1.05020, volumen 12.5
-  [[33540, 105000, 105010, 104990, 105020, 12.5], [33600, 105010, 105010, 105010, 105010, 0]].forEach((r, i) => {
-    raw.writeUInt32BE(r[0], i * 24);
-    raw.writeUInt32BE(r[1], i * 24 + 4);
-    raw.writeUInt32BE(r[2], i * 24 + 8);
-    raw.writeUInt32BE(r[3], i * 24 + 12);
-    raw.writeUInt32BE(r[4], i * 24 + 16);
-    raw.writeFloatBE(r[5], i * 24 + 20);
-  });
-  const lz = spawnSync("xz", ["--compress", "--stdout", "--format=lzma"], { input: raw }).stdout;
-  const c = parseCandles(unlzma(lz), "EURUSD", "2026-11-20");
-  assert.equal(c.length, 1, "el minuto plano sin volumen se descarta");
+test("Twelve Data: consulta y respuesta", () => {
+  const u = new URL(rangeUrl("EURUSD", "2026-11-18", "2026-11-20"));
+  assert.equal(u.searchParams.get("symbol"), "EUR/USD");
+  assert.equal(u.searchParams.get("interval"), "1min");
+  assert.equal(u.searchParams.get("timezone"), "UTC");
+  assert.equal(u.searchParams.get("end_date"), "2026-11-21 00:00:00");
+  assert.equal(u.searchParams.get("apikey"), null, "la llave nunca va en la URL");
+  const c = parseSeries({ status: "ok", values: [{ datetime: "2026-11-20 09:19:00", open: "1.05000", high: "1.05020", low: "1.04990", close: "1.05010" }] });
   assert.deepEqual(c[0], { t: at("2026-11-20", 9, 19), o: 1.05, h: 1.0502, l: 1.0499, c: 1.0501 });
+  assert.deepEqual(parseSeries({ status: "error", code: 400, message: "No data is available on the specified dates." }), []);
+  assert.throws(() => parseSeries({ status: "error", code: 401, message: "Invalid API key" }), /Invalid API key/);
+});
+
+test("la llave va en la cabecera y sin llave avisa", async () => {
+  let seen;
+  const f = makeFetcher("llave-x", async (url, init) => {
+    seen = { url, auth: init.headers.authorization };
+    return new Response(JSON.stringify({ status: "ok", values: [] }));
+  });
+  await f("EURUSD", "2026-11-18", "2026-11-18");
+  assert.equal(seen.auth, "apikey llave-x");
+  assert.ok(!seen.url.includes("llave-x"));
+  await assert.rejects(() => makeFetcher("")("EURUSD", "2026-11-18", "2026-11-18"), /Falta la llave/);
 });

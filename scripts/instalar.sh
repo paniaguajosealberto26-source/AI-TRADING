@@ -37,11 +37,13 @@ if [ ! -f .env ]; then
     [ "$P1" = "$P2" ] && [ ${#P1} -ge 8 ] && break
     echo "No coinciden o es muy corta. Otra vez."
   done
+  read -r -s -p "Pega tu llave de Twelve Data (no se mostrará): " KEY; echo
   umask 077
   {
     echo "SENALES_PASSWORD=$P1"
     echo "SESSION_SECRET=$(head -c 32 /dev/urandom | base64 | tr -d '/+=' )"
     echo "SENALES_TZ=America/Santo_Domingo"
+    echo "TWELVEDATA_API_KEY=$KEY"
   } > .env
   echo "Contraseña guardada en $APP_DIR/.env"
 fi

@@ -14,8 +14,8 @@ gale y con G1).
 
 Para cada horario del día mira de qué color cerró esa vela (1, 5 o 15 min) en
 los últimos N días hábiles. Si se repitió en al menos el % elegido, entra en
-la lista: verde → CALL, roja → PUT. Las velas son de Dukascopy (forex real,
-gratis); los pares OTC no están disponibles.
+la lista: verde → CALL, roja → PUT. Las velas son de Twelve Data (API oficial,
+plan gratis con llave); los pares OTC no están disponibles.
 
 Que un horario se haya repetido en el pasado **no garantiza** que se repita:
 la pestaña «Resultados reales» dice si de verdad funciona. Con un pago de
@@ -32,8 +32,8 @@ git clone https://github.com/USUARIO/REPO.git /opt/senales
 bash /opt/senales/scripts/instalar.sh
 ```
 
-El instalador pide el subdominio y la contraseña para entrar (se guarda en
-`/opt/senales/.env`). Para actualizar: `senales-actualizar`.
+El instalador pide el subdominio, la contraseña para entrar y la llave de
+Twelve Data (se guardan en `/opt/senales/.env`, nunca en el repositorio). Para actualizar: `senales-actualizar`.
 
 ## Desarrollo
 
