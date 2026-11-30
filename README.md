@@ -21,6 +21,20 @@ Que un horario se haya repetido en el pasado **no garantiza** que se repita:
 la pestaña «Resultados reales» dice si de verdad funciona. Con un pago de
 ~80 % hace falta acertar más del 55–56 % sostenido para no perder.
 
+## Importar lista (iqsinais u otro catalogador)
+
+Pestaña **Importar lista**: pega la lista (`EURUSD,CALL,05:19,1`,
+`EURUSD-OTC,PUT,10:05,5`…) y elige la probabilidad mínima (85 %).
+
+- **Mercado real:** cada señal se recalcula con las velas de los días
+  anteriores; queda **confirmada** si acertó al menos el mínimo, si no
+  **descartada**. Luego se verifica sola con la vela real.
+- **OTC:** no hay velas públicas. Marcas cómo salió cada señal (WIN, WIN G1,
+  LOSS, empate); con 5 resultados de ese par en esa hora, la app empieza a
+  filtrar por tu acierto real.
+- **¿Sirve el filtro?** compara el acierto real de las elegidas contra las
+  descartadas.
+
 ## Instalar en el VPS (junto a Vocero)
 
 1. DNS: registro **A** `senales` → IP del VPS.

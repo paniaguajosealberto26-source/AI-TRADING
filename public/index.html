@@ -23,6 +23,63 @@
     </form>
   </main>
 
+  <nav id="tabs" class="tabs" hidden>
+    <button data-tab="catalogo" aria-selected="true">Mi catálogo</button>
+    <button data-tab="importar" aria-selected="false" data-testid="tab-importar">Importar lista</button>
+  </nav>
+
+  <main id="importar" class="layout" hidden>
+    <section class="card" id="impForm">
+      <h2>Importar lista</h2>
+      <p class="hint" style="margin-top:6px">Pega la lista de iqsinais u otro catalogador: una señal por línea, como <code>EURUSD,CALL,05:19,1</code> o <code>EURUSD-OTC,PUT,10:05,5</code>.</p>
+      <form id="impFormEl" class="grid">
+        <label>Lista
+          <textarea id="impText" rows="9" placeholder="EURUSD,CALL,05:09,1&#10;EURUSD,CALL,05:19,1&#10;EURUSD-OTC,PUT,10:05,1" required></textarea>
+        </label>
+        <label>Fecha de la lista
+          <input id="impDay" type="date" required />
+        </label>
+        <div class="row2">
+          <label>Probabilidad mínima
+            <select id="impThreshold">
+              <option value="70">70 %</option><option value="75">75 %</option><option value="80">80 %</option>
+              <option value="85" selected>85 %</option><option value="90">90 %</option><option value="100">100 %</option>
+            </select>
+          </label>
+          <label>Días a revisar
+            <select id="impDays"><option>5</option><option>7</option><option selected>10</option><option>15</option><option>20</option></select>
+          </label>
+        </div>
+        <button class="primary wide" type="submit" id="impBtn">Analizar señales</button>
+      </form>
+      <p id="impError" class="error" hidden></p>
+      <p class="hint">Mercado real: cada señal se recalcula con las velas de los días anteriores y se verifica sola. OTC: no hay velas públicas; marca tú cómo salió cada señal y la app aprende qué pares y horas aciertan.</p>
+    </section>
+
+    <section class="card" id="impResult" hidden>
+      <div class="head">
+        <h2 id="impTitle">Lista importada</h2>
+        <div class="actions">
+          <button id="impCopy" class="primary">Copiar las mejores</button>
+          <button id="impDelete" class="ghost danger">Eliminar</button>
+        </div>
+      </div>
+      <div id="impCounts" class="stats"></div>
+      <div class="filters" id="impFilter">
+        <button data-f="mejores" aria-pressed="true">Las mejores</button>
+        <button data-f="todas" aria-pressed="false">Todas</button>
+      </div>
+      <div id="impSignals" class="signals"></div>
+    </section>
+
+    <section class="card" id="impHistory">
+      <div class="head"><h2>¿Sirve el filtro?</h2><button id="impRefresh" class="ghost">Actualizar</button></div>
+      <div id="impOverall" class="stats"></div>
+      <p class="hint">Acierto real (sin gale) de las señales que la app eligió contra las que descartó. Si las elegidas no ganan más, el filtro no está ayudando.</p>
+      <div id="impLists" class="lists"></div>
+    </section>
+  </main>
+
   <main id="app" class="layout" hidden>
     <section class="card" id="generator">
       <h2>Generar lista</h2>

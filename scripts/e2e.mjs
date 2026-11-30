@@ -134,6 +134,61 @@ try {
   ok("los días ya descargados salen de la caché", requests - before <= 1, `${requests - before} descargas nuevas`);
   ok("la llave siempre va en la consulta", badAuth === 0, badAuth);
 
+  // ---- Importar lista (iqsinais) ----
+  await p.click("[data-testid=tab-importar]");
+  await p.waitForSelector("#importar:not([hidden])");
+  await p.fill("#impDay", day);
+  await p.fill(
+    "#impText",
+    ["EURUSD,CALL,05:19,1 ", "EURUSD,CALL,05:38,1", "EURUSD,PUT,05:38,1", "EURUSD,CALL,05:46,1", "EURUSD-OTC,CALL,10:05,1", "EURUSD-OTC,PUT,10:20,1", "esto no es una señal"].join("\n")
+  );
+  await p.click("#impBtn");
+  await p.waitForSelector("#impResult:not([hidden])", { timeout: 30000 });
+  let impErr = await p.textContent("#impError");
+  ok("avisa la línea que no entendió", impErr.includes("esto no es una señal"), impErr);
+  let best = await p.locator("[data-testid=imp-senal]").allInnerTexts();
+  ok("«Las mejores»: 05:19 CALL y 05:38 PUT confirmadas al 100 %", best.some((t) => t.includes("05:19") && t.includes("100% confirmada")) && best.some((t) => t.includes("05:38") && t.includes("PUT") && t.includes("confirmada")), best.join(" | "));
+  ok("05:38 CALL (siempre roja) no aparece entre las mejores", !best.some((t) => t.includes("05:38") && t.includes("CALL")), best.join(" | "));
+  ok("OTC sin historial: se muestra para marcar", best.filter((t) => t.includes("OTC")).length === 2);
+  ok("mercado real: ya verificada con la vela del día", best.some((t) => t.includes("05:19") && t.includes("WIN")), best.join(" | "));
+  await p.click("#impFilter button[data-f='todas']");
+  const all = await p.locator("[data-testid=imp-senal]").allInnerTexts();
+  ok("«Todas»: muestra las descartadas con su porcentaje", all.length === 6 && all.some((t) => t.includes("05:38") && t.includes("CALL") && t.includes("0% descartada")), all.join(" | "));
+  await p.click("#impCopy");
+  const bestClip = await p.evaluate(() => navigator.clipboard.readText());
+  ok("copia solo las mejores", bestClip.split("\n").sort().join("|") === ["EURUSD,CALL,05:19,1", "EURUSD,PUT,05:38,1"].sort().join("|"), bestClip);
+  await p.screenshot({ path: (process.env.SHOT ?? "/tmp/senales.png").replace(".png", "-importar.png"), fullPage: true });
+
+  // OTC: marcar resultados a mano; con 5 en la misma hora la app empieza a filtrar.
+  const otcCard = p.locator("[data-testid=imp-senal]", { hasText: "10:05" });
+  await otcCard.locator("[data-mark=win]").click();
+  await p.waitForFunction(() => document.querySelector("[data-testid=imp-senal] [data-mark=win][aria-pressed=true]"));
+  ok("OTC: marcar WIN", (await otcCard.locator("[data-mark=win]").getAttribute("aria-pressed")) === "true");
+  await p.locator("[data-testid=imp-senal]", { hasText: "10:20" }).locator("[data-mark=g1]").click();
+  await p.waitForTimeout(300);
+  const otcLines = ["EURUSD-OTC,CALL,10:05,1", "EURUSD-OTC,PUT,10:20,1"].join("\n");
+  for (let i = 0; i < 2; i++) {
+    const r2 = await p.evaluate(async (text) => {
+      const l = await (await fetch("/api/imports", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, threshold: 85 }) })).json();
+      for (const s of l.signals) await fetch(`/api/imports/${l.id}/mark`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ signalId: s.id, result: "win" }) });
+      return l.signals.length;
+    }, otcLines);
+    if (r2 !== 2) ok("importa OTC por API", false, r2);
+  }
+  await p.fill("#impText", "EURUSD-OTC,CALL,10:40,1\nEURUSD-OTC,PUT,15:00,1");
+  await p.click("#impBtn");
+  await p.waitForFunction(() => document.querySelector("#impTitle") && document.querySelectorAll("[data-testid=imp-senal]").length > 0);
+  await p.waitForTimeout(500);
+  await p.click("#impFilter button[data-f='todas']");
+  const learned = await p.locator("[data-testid=imp-senal]").allInnerTexts();
+  ok("OTC: con 6 resultados a las 10 h (5 WIN + 1 G1 = 83%) queda bajo el 85%", learned.some((t) => t.includes("10:40") && t.includes("OTC 83%")), learned.join(" | "));
+  ok("OTC: otra hora sigue sin historial", learned.some((t) => t.includes("15:00") && t.includes("sin historial")), learned.join(" | "));
+  const ov = await p.textContent("#impOverall");
+  ok("«¿Sirve el filtro?» compara elegidas y descartadas", ov.includes("real · elegidas") && ov.includes("OTC · todas"), ov);
+
+  await p.click("#tabs button[data-tab='catalogo']");
+  await p.waitForSelector("#app:not([hidden])");
+
   // Celular.
   const m = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   const mp = await m.newPage();

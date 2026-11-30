@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { makeCandleStore, makeFetcher } from "./data.mjs";
 import { EXPIRIES, PAIRS, makeService } from "./service.mjs";
+import { makeImports } from "./imports.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.PORT ?? 3100);
@@ -26,6 +27,7 @@ const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL");
 const store = makeCandleStore(db, makeFetcher(process.env.TWELVEDATA_API_KEY ?? ""));
 const svc = makeService(db, store, { tz: TZ });
+const imp = makeImports(db, store, { tz: TZ });
 
 // --- Sesión: cookie firmada (un solo usuario, la contraseña del .env) ---------
 const DAY = 86400_000;
@@ -63,7 +65,7 @@ async function body(req) {
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 10_000) throw new Error("demasiado grande");
+    if (raw.length > 60_000) throw new Error("demasiado grande");
   }
   return raw ? JSON.parse(raw) : {};
 }
@@ -102,6 +104,21 @@ async function handle(req, res) {
         return l ? json(res, 200, l) : json(res, 404, { error: "No existe" });
       }
       if (m && req.method === "DELETE") return svc.remove(m[1]) ? json(res, 200, { ok: true }) : json(res, 404, { error: "No existe" });
+
+      // Listas importadas (iqsinais u otro catalogador).
+      if (p === "/api/imports" && req.method === "GET") return json(res, 200, { imports: imp.list(), overall: imp.overall() });
+      if (p === "/api/imports" && req.method === "POST") return json(res, 201, await imp.create(await body(req)));
+      const mi = /^\/api\/imports\/([a-f0-9]{16})(\/mark)?$/.exec(p);
+      if (mi && !mi[2] && req.method === "GET") {
+        await imp.verify(mi[1]).catch(() => {});
+        const l = imp.get(mi[1]);
+        return l ? json(res, 200, l) : json(res, 404, { error: "No existe" });
+      }
+      if (mi && !mi[2] && req.method === "DELETE") return imp.remove(mi[1]) ? json(res, 200, { ok: true }) : json(res, 404, { error: "No existe" });
+      if (mi && mi[2] && req.method === "POST") {
+        const b = await body(req);
+        return imp.mark(mi[1], b.signalId, b.result) ? json(res, 200, imp.get(mi[1])) : json(res, 404, { error: "No existe" });
+      }
       return json(res, 404, { error: "No existe" });
     } catch (e) {
       console.error("[api]", p, e);
@@ -129,5 +146,9 @@ createServer((req, res) => {
 }).listen(PORT, () => console.log(`Señales escuchando en :${PORT} (${TZ})`));
 
 // Verificación automática cada 30 minutos.
-setInterval(() => void svc.verifyPending().catch((e) => console.error("[verificar]", e.message)), 30 * 60_000);
-setTimeout(() => void svc.verifyPending().catch(() => {}), 10_000);
+const verifyAll = async () => {
+  await svc.verifyPending().catch((e) => console.error("[verificar]", e.message));
+  await imp.verifyPending().catch((e) => console.error("[verificar importadas]", e.message));
+};
+setInterval(() => void verifyAll(), 30 * 60_000);
+setTimeout(() => void verifyAll(), 10_000);

@@ -9,7 +9,8 @@
  */
 
 const BASE = process.env.TWELVEDATA_BASE ?? "https://api.twelvedata.com";
-const SYMBOL = { EURUSD: "EUR/USD", GBPUSD: "GBP/USD", USDJPY: "USD/JPY", EURJPY: "EUR/JPY" };
+/** EURUSD → EUR/USD (como lo nombra Twelve Data). */
+const symbolOf = (pair) => (/^[A-Z]{6}$/.test(pair) ? `${pair.slice(0, 3)}/${pair.slice(3)}` : pair);
 const CHUNK_DAYS = 3;
 /** Plan gratis: 8 consultas por minuto → una cada 8 s como mínimo. */
 const MIN_GAP_MS = Number(process.env.TWELVEDATA_GAP_MS ?? 8000);
@@ -25,7 +26,7 @@ export function shiftDay(day, n) {
 /** PURA: URL de la consulta (la llave se agrega al pedir). */
 export function rangeUrl(pair, fromDay, toDay) {
   const q = new URLSearchParams({
-    symbol: SYMBOL[pair] ?? pair,
+    symbol: symbolOf(pair),
     interval: "1min",
     start_date: `${fromDay} 00:00:00`,
     end_date: `${shiftDay(toDay, 1)} 00:00:00`,
